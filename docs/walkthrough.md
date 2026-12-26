@@ -1,10 +1,11 @@
 # Walkthrough
 
-Annotated screenshots from one complete run with the sample image, against real Fakturama 2.2.1 on Linux with an empty database. The bot takes and annotates them itself. The same run as a [recording](recording.mp4), at six times the speed.
+Annotated screenshots of one complete run on Windows with the sample image, starting from an empty database. The bot creates them during the run. Red boxes mark the values it has just checked.
+
+A [recording](recording.mp4) shows the same order on the Linux test system, at three times real speed.
 
 ## 1. New Order: date, reference, Net and With VAT
 
-Red boxes mark the values that were just read back.
 
 ![New Order: date, reference, Net and With VAT](screenshots/01.png)
 

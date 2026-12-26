@@ -1,25 +1,19 @@
-# Fakturama Image-to-Cash
+# Fakturama Image-to-Cash Automation
 
-Reads one order image and enters it into [Fakturama](https://www.fakturama.info/) 2.2.1 through its user interface: Order, linked Invoice, payment status, and any missing Debtor, payment method, VAT rate and Products. Every step is read back and verified. If something is ambiguous, the run stops for manual review.
+Reads one order image and enters it into Fakturama 2.2.1 through its user interface: a saved Order, its linked Invoice with the payment status, and any missing Debtor, payment method, VAT rate or Product. Every value is read back and checked. If something is ambiguous, the run stops for manual review.
+
+| Deliverable | |
+|---|---|
+| Design document | [docs/design.pdf](docs/design.pdf) |
+| Annotated screenshots | [docs/walkthrough.md](docs/walkthrough.md) |
+| Recording | [docs/recording.mp4](docs/recording.mp4) |
+| Written question | [docs/written-question.md](docs/written-question.md) |
 
 ![Saved and paid Invoice in Fakturama](docs/screenshots/14.png)
 
-- [Design document](docs/design.md) ([PDF, 3 pages](docs/design.pdf))
-- [Written question: 3 more hours](docs/written-question.md)
-- [Annotated screenshots](docs/walkthrough.md) and [recording](docs/recording.mp4)
+## Setup
 
-## Status: please read first
-
-| | |
-|---|---|
-| Full flow against **real Fakturama 2.2.1 on Linux** | Works, see [Tested](#tested) |
-| Full flow on **Windows with Microsoft UIA** | **Written, but never run.** I had no Windows machine |
-
-The Windows provider ([`uia.py`](src/fakturama_bot/ui/uia.py)) only translates the UIA tree into the same neutral snapshot that the Linux provider produces. The rest of the code, meaning grounding, input, flow and verification, is shared and is what the Linux runs exercised. The translation has unit tests against a stand-in for the library, which cannot show how Windows itself describes Fakturama. Expect to adjust `uia.py` on the first Windows run. The Linux provider is a development aid, not a replacement for the UIA approach you asked for.
-
-## Setup on Windows
-
-You need Windows 10 or 11, Python 3.10 or newer, and [Fakturama 2.2.1](https://www.fakturama.info/download/).
+Requirements: Windows, Python 3.10 or newer, and [Fakturama 2.2.1](https://www.fakturama.info/download/).
 
 ```powershell
 py -m venv .venv
@@ -27,105 +21,73 @@ py -m venv .venv
 pip install -e .[dev]
 ```
 
-This installs [`uiautomation`](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (reads the UI), [BotCity](https://github.com/botcity-dev/botcity-framework-core-python) (mouse, keyboard, clipboard, screenshots) and RapidOCR (local OCR, no cloud service or key).
+| Main dependency | Used for |
+|---|---|
+| [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) | Reading the screen through Microsoft UI Automation |
+| [BotCity](https://github.com/botcity-dev/botcity-framework-core-python) | Mouse, keyboard, clipboard, screenshots |
+| RapidOCR | Local OCR, no cloud service or key |
 
 ## Run
 
-1. Start Fakturama **in English**, choose a workspace, and close all editor tabs.
-2. Leave mouse, keyboard and clipboard alone during the run.
+1. Start Fakturama in English and close all editor tabs.
+2. Run the command below and leave mouse and keyboard alone until it ends.
 
 ```powershell
 python -m fakturama_bot samples\order_WEB-2026-0714-A17.png
 ```
 
+The result is printed, and annotated screenshots and a `report.json` are saved in `runs`.
+
 | Option | Effect |
 |---|---|
-| `--extract-only` | Read and validate the image, print JSON, do not touch Fakturama |
-| `--allow-duplicate` | Enter the order although its reference already exists |
-| `--output FOLDER` | Where to put screenshots and `report.json` (default `runs`) |
+| `--extract-only` | Print the extracted data without touching Fakturama |
+| `--allow-duplicate` | Enter an order whose reference already exists |
 
-Exit codes: `0` done, `1` unexpected failure, `2` stopped for manual review. After a stop, the screen stays as it was. Finish by hand, or close the open editors and start again. Master data that was already saved is reused.
+Exit codes: `0` done, `1` unexpected error, `2` stopped for manual review.
 
-## Run on Linux or macOS (how it was developed)
+Unit tests: `python -m pytest`
 
-Real Fakturama runs on a virtual display in Docker, and the flow drives it through the Linux accessibility API.
+## Code structure
 
-```bash
-docker build -t fakturama-dev dev/linux
-```
-```bash
-dev/linux/dev.sh up
-```
-```bash
-dev/linux/dev.sh run python -m fakturama_bot samples/order_WEB-2026-0714-A17.png
-```
+| Path in `src/fakturama_bot` | Content |
+|---|---|
+| `extract/` | Image to validated order data |
+| `ui/` | Finding controls, input with read-back, reading tables |
+| `flow/` | The steps of the brief. Start with `run.py` |
+| `report.py` | Log, screenshots, report |
 
-`up` starts with an empty database each time. `dev/linux/dev.sh shot screen.png` shows what is on the display.
+`dev/` holds the test environments: a [GitHub Actions workflow](.github/workflows/windows.yml) for Windows, and a Docker setup for Linux.
 
-## Tests
+## Test results
 
-```bash
-python -m pytest
-```
+Run against real Fakturama 2.2.1. Windows runs used a GitHub Actions desktop with Windows Server 2025.
 
-They cover OCR on both sample images, validation, grounding rules under moving and scaling, match decisions, and the UIA translation. No Fakturama is needed.
-
-## Code
-
-```
-src/fakturama_bot/
-  extract/    image -> OCR -> parsed -> validated Order
-  ui/         node.py snapshot, uia.py Windows, atspi.py Linux,
-              grounding.py finding controls, session.py input and read-back, grid.py tables
-  flow/       run.py (start here), order, debtor, payment, product, vat, document, invoice
-  report.py   log, annotated screenshots, report.json
-dev/          Linux test environment, generator for the second sample
-```
-
-## Tested
-
-All against real Fakturama 2.2.1 (Linux build). The first and fourth order started from an empty database:
-
-| Order | Covers | Result |
+| Test | Windows | Linux |
 |---|---|---|
-| Sample from the brief | Creates payment method, Debtor with two addresses, VAT rate, two Products. PAID | Order and paid Invoice, 678.30 |
-| Same image again | Duplicate guard | Stops with exit code 2, enters nothing |
-| Same image, `--allow-duplicate` | Reuse | Second Order and Invoice, no new master data |
-| [Second sample](samples/order_WEB-2026-0802-B04.png), 1366 × 820 window | Other image layout, five lines, 7 % and 19 % VAT, Credit Card, one shared address, UNPAID | Order and unpaid Invoice, 576.26. Finished in two parts, see below |
-| [Nine-line order](samples/order_WEB-2026-0815-C09.png), 1366 × 820 window | More lines than the table shows, existing Debtor, mixed existing and new Products, PAID | Order and paid Invoice, 929.72, in one run |
+| Sample order, empty database | Passed | Passed |
+| [Nine-line order](samples/order_WEB-2026-0815-C09.png), two VAT rates | Passed | Passed |
+| [Unpaid order](samples/order_WEB-2026-0802-B04.png), other image layout | Not run | Passed after a fix during the run |
+| Same order again is refused | Passed | Passed |
 
-After the first run I also compared the stored records in Fakturama's database file with the image. Everything matched except the e-mail address, see [below](#differences-from-the-brief).
-
-The second sample stopped at the Invoice because its item table was scrolled out of view in the small window. I fixed that and completed the same open Invoice. The nine-line order then ran through without interruption on the fixed code.
-
-A run takes about 6½ minutes for the sample and up to a minute per line that needs a new Product. Most of that is spent reading values back.
+The sample order takes about 13 minutes on Windows and 6½ on Linux.
 
 ## Differences from the brief
 
-Behaviour of Fakturama 2.2.1 that required a decision:
-
-| Brief | What happens | What the bot does |
+| Step | Difference | Reason |
 |---|---|---|
-| 2.10: create the payment method while the Debtor editor is open, then select it there | The editor loads its payment list only when it opens, so the new method never appears | Ensures the method just before opening New Contact. Same result, Debtor still saved once |
-| 2.8: roles "Invoice address" and "Delivery address" | They are labelled "Invoice addr." and "Delivery addr." | Uses the labels on screen |
-| 2.10: "Payment" | It is a field on the Miscellaneous tab, and the payment-code label is an untranslated key | Finds both by the text shown |
-| 3.3: select the Product and click OK | The dialog accepts by itself once a single row is left | Pastes the SKU in one go, accepts either outcome, and verifies the SKU on the line |
-| 3.14: set or confirm U.Price | Products store the gross price, so 34.50 net comes back as 34.5042 but is displayed as 34.50 | Always enters the unit price |
+| 2.10 | The payment method is created before the Debtor editor is opened | The open editor does not refresh its payment list |
+| 2.8 | Roles are "Invoice addr." and "Delivery addr." | These are the labels in 2.2.1 |
+| 3.3 | OK is not always clicked | The dialog closes by itself when one Product is left. The SKU is checked on the order line |
 
-Fakturama defects the bot works around:
+**The sample's e-mail address is not stored.** Fakturama rejects `marta.klein@example.test` because of its `.test` ending, and saves the Debtor without it. The bot reports this as a warning.
 
-- **The sample's e-mail is not stored.** Fakturama's validator rejects `marta.klein@example.test`, because `.test` is a reserved domain. It saves the Debtor without the address and shows only a small marker. The bot reopens the new Debtor and prints a warning.
-- Copying from an empty table crashes, so emptiness is checked first.
-- Saving a document while its "Delivery addr." tab is in front fails, so the invoice tab is brought to the front.
-- Documents opens with a filter such as "Invoices/unpaid". The bot sets the category explicitly, otherwise duplicates would be missed.
+## Skipped and known limits
 
-## Not done and known limits
-
-- **No Windows run**, as described above.
-- **English UI only.** Controls are found by their visible text.
-- **One document family.** Other layouts work if they use the same field labels.
-- **Currency is not set.** Fakturama shows its configured currency. The test installation displays `$` although the order is in EUR. Only amounts are compared.
-- **Order-level discount and shipping** are confirmed as zero, not read from the image.
-- **VAT code S only**, as in the brief. Tax-free or reverse-charge orders are not handled.
-- **Rounding.** Fakturama can differ from the source by one cent when a line's exact net has fractions of a cent. The bot then stops for review.
-- **The Debtor's delivery name** ("Northstar Office Warehouse") is stored but not printed in Fakturama's address block, so the check on the documents covers company, street, ZIP and city.
+- Only the English user interface is supported.
+- Images need the same field labels as the sample. Skewed photos are not corrected.
+- Order-level discount and shipping are checked to be zero, not read from the image.
+- Only VAT code S (standard rate) is supported, as in the brief.
+- The currency is not set in Fakturama. Amounts are compared without it.
+- Fakturama can round a total differently from the image by one cent. The run then stops for review.
+- A stopped run is not resumed. Close the open editors and start again. Saved master data is reused.
+- Ordinary Windows 10 and 11 desktops and display scaling above 100 % are untested.
