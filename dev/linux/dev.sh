@@ -1,4 +1,5 @@
 #!/bin/bash
+# First: docker build -t fakturama-dev dev/linux
 # dev.sh up      fresh Fakturama with an empty database
 # dev.sh run ... run a command inside the container's desktop session
 # dev.sh shot F  save a screenshot to F
@@ -24,5 +25,5 @@ case "$1" in
   run)  shift; inside "$@" ;;
   shot) inside import -window root /tmp/shot.png; docker cp -q "$NAME:/tmp/shot.png" "$2" ;;
   down) docker rm -f "$NAME" ;;
-  *)    sed -n '2,5p' "$0" ;;
+  *)    sed -n '2,6p' "$0" ;;
 esac

@@ -82,8 +82,9 @@ class Grid:
     def _copy(self) -> list[Row]:
         self.s.bot.copy_to_clipboard(_NOTHING)
         self.s.bot.control_c()
-        time.sleep(0.15)
-        text = self.s.bot.get_clipboard()
+        deadline = time.monotonic() + 3  # a busy machine needs a moment
+        while (text := self.s.bot.get_clipboard()) == _NOTHING and time.monotonic() < deadline:
+            time.sleep(0.05)
         if text == _NOTHING or not text.strip():
             return []
         rows = []
@@ -115,7 +116,10 @@ class Grid:
         after = self._row_pixels()
         if ImageChops.difference(before, after).getbbox() is None and not self._has_text():
             return []
-        return self._copy()
+        rows = self._copy()
+        if not rows:  # never report a table with content as empty
+            raise ControlNotFound("The table shows rows but does not copy them")
+        return rows
 
     def _has_text(self) -> bool:
         """Is anything printed below the header?
