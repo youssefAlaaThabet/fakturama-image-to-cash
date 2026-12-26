@@ -1,4 +1,10 @@
-"""Microsoft UI Automation provider: the production backend (Windows)."""
+"""Microsoft UI Automation provider: the production backend (Windows).
+
+`uiautomation` asks Windows for one property of one control at a time, which
+takes seconds for a whole Fakturama window. Its UIA client can also fetch a
+complete subtree with all needed properties in a single request, so windows are
+read that way.
+"""
 from __future__ import annotations
 
 import comtypes
@@ -7,7 +13,7 @@ import uiautomation as auto
 from . import node as n
 from .node import Node, Rect
 
-T = auto.ControlType
+T, P = auto.ControlType, auto.PropertyId
 ROLES = {
     T.WindowControl: n.WINDOW, T.TabItemControl: n.TAB, T.TabControl: n.TABLIST,
     T.TextControl: n.LABEL, T.HyperlinkControl: n.LABEL, T.ImageControl: n.ICON,
@@ -20,6 +26,11 @@ ROLES = {
 }
 CONTAINERS = (n.PANE, n.GROUP, n.WINDOW, n.TABLIST, n.LISTITEM, n.MENU)
 LEAVES = (n.OTHER, n.DOCUMENT)
+READ = (P.NameProperty, P.ControlTypeProperty, P.ClassNameProperty, P.HelpTextProperty,
+        P.BoundingRectangleProperty, P.IsEnabledProperty, P.IsOffscreenProperty,
+        P.ValueValueProperty, P.ToggleToggleStateProperty, P.SelectionItemIsSelectedProperty,
+        P.LegacyIAccessibleStateProperty, P.ExpandCollapseExpandCollapseStateProperty)
+SUBTREE, NO_LIVE_REFERENCE = 7, 0  # TreeScope_Subtree, AutomationElementMode_None
 NOWHERE = Rect(0, 0, 0, 0)
 
 
@@ -29,6 +40,13 @@ class UiaProvider:
         # disagree on any display that is not scaled to 100 %.
         auto.SetProcessDpiAwareness(2)
         self.title_prefix = title_prefix
+        client = auto.uiautomation._AutomationClient.instance().IUIAutomation
+        self.request = client.CreateCacheRequest()
+        self.request.TreeScope = SUBTREE
+        self.request.TreeFilter = client.RawViewCondition
+        self.request.AutomationElementMode = NO_LIVE_REFERENCE
+        for prop in READ:
+            self.request.AddProperty(prop)
 
     def windows(self) -> list[Node]:
         """All windows of the Fakturama process, each as a tree of its own.
@@ -47,73 +65,75 @@ class UiaProvider:
             return []
         found: list[Node] = []
         for top, _, pid in tops:
-            node = self._snapshot(top, found) if pid == process else None
+            if pid != process:
+                continue
+            try:
+                node = self._translate(top.Element.BuildUpdatedCache(self.request), found)
+            except comtypes.COMError:
+                continue  # closed while we were reading it
             if node:
                 found.append(node)
         return [node for node in found if not node.rect.empty]
 
-    def _snapshot(self, control, dialogs: list[Node]) -> Node | None:
-        try:
-            role = self._role(control)
-            name = (control.Name or "").split("\t")[0].strip()  # 'Close\tCtrl+W'
-            if role == n.LABEL and not name:
-                role = n.ICON  # an SWT Label showing only an image
-            box = control.BoundingRectangle
-            rect = Rect(box.left, box.top, box.right, box.bottom)
-            if role == n.LISTITEM and control.IsOffscreen:
-                rect = NOWHERE  # scrolled out of a drop-down, but it still counts
-            if rect.empty and role not in CONTAINERS:
-                return None
-            node = Node(role=role, name=name, rect=rect, hint=control.HelpText or "",
-                        value=self._value(control, role), enabled=bool(control.IsEnabled),
-                        checked=self._checked(control, role), raw=control)
-            if role in LEAVES or (role == n.COMBO and not self._expanded(control)):
-                return node
-            for child in control.GetChildren():
-                child_node = self._snapshot(child, dialogs)
-                if child_node is None:
-                    continue
-                if child_node.role == n.WINDOW:
-                    dialogs.append(child_node)
-                elif role != n.COMBO or child_node.role == n.MENU:
-                    node.add(child_node)  # of a combo only its list, not its inner edit
+    def activate(self) -> None:
+        """Bring Fakturama in front of whatever covers it."""
+        for top in auto.GetRootControl().GetChildren():
+            if (top.Name or "").startswith(self.title_prefix):
+                top.SetActive()
+
+    def _translate(self, element, dialogs: list[Node]) -> Node | None:
+        """One cached UIA element and everything below it."""
+        read = element.GetCachedPropertyValue
+        role = self._role(read(P.ControlTypeProperty), read(P.ClassNameProperty))
+        name = (read(P.NameProperty) or "").split("\t")[0].strip()  # 'Close\tCtrl+W'
+        if role == n.LABEL and not name:
+            role = n.ICON  # an SWT Label showing only an image
+        box = element.CachedBoundingRectangle
+        rect = Rect(box.left, box.top, box.right, box.bottom)
+        if role == n.LISTITEM and read(P.IsOffscreenProperty):
+            rect = NOWHERE  # scrolled out of a drop-down, but it still counts
+        if rect.empty and role not in CONTAINERS:
+            return None
+        node = Node(role=role, name=name, rect=rect, hint=read(P.HelpTextProperty) or "",
+                    value=self._value(read, role), checked=self._checked(read, role),
+                    enabled=bool(read(P.IsEnabledProperty)))
+        closed_combo = (role == n.COMBO and read(P.ExpandCollapseExpandCollapseStateProperty)
+                        != auto.ExpandCollapseState.Expanded)
+        if role in LEAVES or closed_combo:
             return node
-        except comtypes.COMError:
-            return None  # element vanished while we were reading it
+        children = element.GetCachedChildren()
+        for i in range(children.Length if children else 0):
+            child = self._translate(children.GetElement(i), dialogs)
+            if child is None:
+                continue
+            if child.role == n.WINDOW:
+                dialogs.append(child)
+            elif role != n.COMBO or child.role == n.MENU:
+                node.add(child)  # of a combo only its list, not its inner edit
+        return node
 
     @staticmethod
-    def _role(control) -> str:
-        kind = control.ControlType
-        if kind == T.DocumentControl and (control.ClassName or "").lower().startswith(("edit", "richedit")):
+    def _role(kind: int, class_name: str) -> str:
+        if kind == T.DocumentControl and (class_name or "").lower().startswith(("edit", "richedit")):
             return n.TEXT  # Windows may report a multi-line text field as a document
         if kind == T.ListControl:
             return n.MENU  # hangs below its combo box and is not clipped by it
         return ROLES.get(kind, n.PANE)
 
     @staticmethod
-    def _value(control, role: str) -> str:
+    def _value(read, role: str) -> str:
         if role not in (n.TEXT, n.COMBO):
             return ""
-        pattern = control.GetPattern(auto.PatternId.ValuePattern)
-        value = (pattern.Value or "").replace("\r\n", "\n") if pattern else ""
+        value = (read(P.ValueValueProperty) or "").replace("\r\n", "\n")
         return value.strip() if role == n.COMBO else value
 
     @staticmethod
-    def _checked(control, role: str) -> bool:
+    def _checked(read, role: str) -> bool:
         """Ticked (checkbox) or in front (tab)."""
         if role == n.CHECKBOX:
-            pattern = control.GetPattern(auto.PatternId.TogglePattern)
-            return bool(pattern and pattern.ToggleState == auto.ToggleState.On)
+            return read(P.ToggleToggleStateProperty) == auto.ToggleState.On
         if role == n.TAB:
-            pattern = control.GetPattern(auto.PatternId.SelectionItemPattern)
-            if pattern and pattern.IsSelected:
-                return True
             # Eclipse draws its own tabs and publishes them through the older MSAA.
-            legacy = control.GetPattern(auto.PatternId.LegacyIAccessiblePattern)
-            return bool(legacy and legacy.State & auto.AccessibleState.Selected)
+            return bool(read(P.SelectionItemIsSelectedProperty)
+                        or (read(P.LegacyIAccessibleStateProperty) or 0) & auto.AccessibleState.Selected)
         return False
-
-    @staticmethod
-    def _expanded(control) -> bool:
-        pattern = control.GetPattern(auto.PatternId.ExpandCollapsePattern)
-        return bool(pattern and pattern.ExpandCollapseState == auto.ExpandCollapseState.Expanded)

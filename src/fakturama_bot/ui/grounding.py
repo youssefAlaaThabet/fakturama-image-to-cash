@@ -38,7 +38,7 @@ def one(nodes: Iterable[Node], what: str) -> Node:
     return nodes[0]
 
 
-def find(root: Node, role: str | tuple[str, ...], name: str | None = None,
+def find(root: Node, role: str | tuple[str, ...], name: str | tuple[str, ...] | None = None,
          within: Rect | None = None) -> Node:
     return one(find_all(root, role, name, within), f"{role} {name!r}")
 

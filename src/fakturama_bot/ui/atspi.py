@@ -37,6 +37,9 @@ class AtspiProvider:
                     found.append(node)
         return found
 
+    def activate(self) -> None:
+        """Nothing else is open on the virtual display."""
+
     def _snapshot(self, element) -> Node | None:
         try:
             element.clear_cache()

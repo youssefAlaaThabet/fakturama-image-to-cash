@@ -13,6 +13,10 @@ from ..ui.session import Session
 
 
 ERROR_VIEW = "Error"
+# Windows names a toolbar button by its tooltip, Linux by its caption.
+ORDER_BUTTON = ("Order", "Create: New Order")
+INVOICE_BUTTON = ("Invoice", "Create: New Invoice")
+SAVE_BUTTON = ("Save", "Save the current contents")
 
 
 def clean(title: str) -> str:
@@ -48,12 +52,12 @@ class Fakturama:
         return "\n".join(t.value for f in self._all_folders() if self._is_error_view(f)
                          for t in g.find_all(f, n.TEXT))
 
-    def toolbar_button(self, name: str) -> Node:
+    def toolbar_button(self, name: tuple[str, ...]) -> Node:
         """A main toolbar button: above every tab folder, unlike the follow-up
         buttons inside an editor that carry the same names."""
         limit = min((f.rect.top for f in self.folders()), default=10**6)
         return g.one([b for b in g.find_all(self.s.main(), n.BUTTON, name)
-                      if b.rect.bottom <= limit], f"toolbar button {name!r}")
+                      if b.rect.bottom <= limit], f"toolbar button {name[0]!r}")
 
     def navigate(self, entry: str) -> None:
         self.s.click(self.s.reveal(lambda: g.find(self.s.main(), n.LABEL, entry, self._nav_area())))
@@ -168,7 +172,7 @@ class Editor(Panel):
         self.activate()
         before = [clean(t) for t in self.app.tab_titles()]
         position = before.index(self.title)
-        self.s.click(self.app.toolbar_button("Save"))
+        self.s.click(self.app.toolbar_button(SAVE_BUTTON))
 
         def saved() -> str | None:
             self.app.no_surprises()

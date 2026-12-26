@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .ui.node import Rect
+from .ui.node import Node, Rect
 
 log = logging.getLogger("fakturama_bot")
 ACCENT = (214, 40, 40)
@@ -42,6 +42,11 @@ class Report:
         """Something a person should know, although the run can continue."""
         self.warnings.append(message)
         log.warning("WARNING  %s", message)
+
+    def save_tree(self, windows: list[Node]) -> None:
+        """What the accessibility API showed when the run stopped, for diagnosis."""
+        (self.folder / "controls.txt").write_text(
+            "\n\n".join(window.dump() for window in windows), encoding="utf-8")
 
     def write(self, status: str, **extra) -> None:
         data = {"status": status, **extra, "warnings": self.warnings, "steps": self.steps}

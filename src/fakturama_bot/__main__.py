@@ -43,16 +43,19 @@ def main(argv: list[str] | None = None) -> int:
 
     report = Report(args.output / f"{datetime.now():%Y%m%d-%H%M%S}-{order.reference}")
     session = Session()
+    session.provider.activate()
     try:
         numbers = enter_order(Fakturama(session), report, order, args.allow_duplicate)
     except ManualReview as exc:
         # Nothing is rolled back or closed: a person continues from this screen.
         report.step("Stopped for manual review", session.screenshot(), reason=exc)
+        report.save_tree(session.provider.windows())
         report.write("manual review", reason=str(exc))
         print(f"MANUAL REVIEW: {exc}\nReport: {report.folder}", file=sys.stderr)
         return REVIEW
     except Exception:
         report.step("Failed", session.screenshot())
+        report.save_tree(session.provider.windows())
         report.write("failed")
         raise
     report.write("done", **numbers)

@@ -8,7 +8,7 @@ from ..ui import grounding as g
 from ..ui import node as n
 from ..ui.grid import DOCUMENTS
 from . import document
-from .app import Editor, Fakturama
+from .app import INVOICE_BUTTON, ORDER_BUTTON, Editor, Fakturama
 from .debtor import confirm_addresses
 
 NEW_ORDER, NEW_INVOICE = "New Order", "New Invoice"
@@ -28,7 +28,7 @@ def refuse_duplicate(app: Fakturama, report: Report, order: Order) -> None:
 
 def open_order(app: Fakturama, report: Report, order: Order) -> Editor:
     s = app.s
-    editor = app.open_editor(lambda: s.click(app.toolbar_button("Order")), NEW_ORDER)
+    editor = app.open_editor(lambda: s.click(app.toolbar_button(ORDER_BUTTON)), NEW_ORDER)
     s.set_date(editor.field("Date"), order.order_date)
     s.set_text(editor.field("Cust.Ref."), order.reference)
     # The price mode has no label of its own; it is the next control after Date.
@@ -58,6 +58,6 @@ def save_order(app: Fakturama, report: Report, editor: Editor, order: Order) -> 
 def open_follow_up_invoice(app: Fakturama, editor: Editor) -> Editor:
     """The button inside the Order: the toolbar's Invoice would lose the link."""
     editor.activate()
-    button = lambda: g.find(editor.page(), n.BUTTON, "Invoice")  # noqa: E731
+    button = lambda: g.find(editor.page(), n.BUTTON, INVOICE_BUTTON)  # noqa: E731
     app.s.wait(lambda: button().enabled, "follow-up Invoice button")
     return app.open_editor(lambda: app.s.click(app.s.reveal(button)), NEW_INVOICE)

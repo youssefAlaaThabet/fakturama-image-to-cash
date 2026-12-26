@@ -14,30 +14,46 @@ KINDS = ("Window Pane TabItem Tab Text Hyperlink Image Button SplitButton CheckB
          "ListItem TreeItem MenuItem Menu MenuBar Document Group ScrollBar TitleBar Thumb").split()
 
 
-class Control:
-    HelpText, IsEnabled, ProcessId = "", True, 7
+PROPERTIES = ("Name ControlType ClassName HelpText BoundingRectangle IsEnabled IsOffscreen ValueValue "
+              "ToggleToggleState SelectionItemIsSelected LegacyIAccessibleState "
+              "ExpandCollapseExpandCollapseState").split()
 
-    def __init__(self, kind, name="", box=(0, 0, 100, 20), *children, cls="", off=False, **patterns):
-        self.ControlType, self.Name, self.ClassName, self.IsOffscreen = kind, name, cls, off
-        self.BoundingRectangle = NS(**dict(zip(("left", "top", "right", "bottom"), box)))
-        self.children, self.patterns = children, patterns
+
+class Control:
+    """A control and, at the same time, its cached element."""
+    ProcessId = 7
+
+    def __init__(self, kind, name="", box=(0, 0, 100, 20), *children, cls="", off=False, **values):
+        self.Name, self.children, self.Element = name, children, self
+        self.CachedBoundingRectangle = NS(**dict(zip(("left", "top", "right", "bottom"), box)))
+        self.values = {"Name": name, "ControlType": kind, "ClassName": cls, "IsOffscreen": off,
+                       "IsEnabled": True, **values}
+
+    def BuildUpdatedCache(self, request):
+        assert set(PROPERTIES) == set(request.asked)
+        return self
+
+    def GetCachedPropertyValue(self, name):
+        return self.values.get(name)
+
+    def GetCachedChildren(self):  # a null pointer when there are none
+        return NS(Length=len(self.children), GetElement=self.children.__getitem__) if self.children else None
 
     def GetChildren(self):
         return list(self.children)
-
-    def GetPattern(self, pattern_id):
-        return self.patterns.get(pattern_id)
 
 
 @pytest.fixture
 def uia(monkeypatch):
     auto, com = ModuleType("uiautomation"), ModuleType("comtypes")
     auto.ControlType = NS(**{f"{k}Control": k for k in KINDS})
-    auto.PatternId = NS(**{f"{p}Pattern": p for p in
-                           ("Value", "Toggle", "SelectionItem", "LegacyIAccessible", "ExpandCollapse")})
+    auto.PropertyId = NS(**{f"{p}Property": p for p in PROPERTIES})
     auto.ToggleState, auto.ExpandCollapseState = NS(On=1), NS(Expanded=1)
     auto.AccessibleState = NS(Selected=2)
     auto.SetProcessDpiAwareness = lambda _: None
+    asked = []
+    client = NS(CreateCacheRequest=lambda: NS(asked=asked, AddProperty=asked.append), RawViewCondition=None)
+    auto.uiautomation = NS(_AutomationClient=NS(instance=lambda: NS(IUIAutomation=client)))
     com.COMError = type("COMError", (Exception,), {})
     monkeypatch.setitem(sys.modules, "uiautomation", auto)
     monkeypatch.setitem(sys.modules, "comtypes", com)
@@ -72,16 +88,16 @@ def test_furniture_is_not_descended_into(uia):
 
 def test_labels_icons_and_menu_accelerators(uia):
     [main] = uia(Control("Text", ""), Control("MenuItem", "Close\tCtrl+W"),
-                 Control("Document", "", cls="Edit", Value=NS(Value="a\r\nb")))
+                 Control("Document", "", cls="Edit", ValueValue="a\r\nb"))
     assert roles(main) == [(n.ICON, ""), (n.MENU, "Close"), (n.TEXT, "")]
     assert main.children[2].value == "a\nb"
 
 
-@pytest.mark.parametrize("patterns, front", [
-    ({"SelectionItem": NS(IsSelected=True)}, True), ({"LegacyIAccessible": NS(State=2 | 4)}, True),
-    ({"LegacyIAccessible": NS(State=4)}, False), ({}, False)])
-def test_tab_in_front(uia, patterns, front):
-    [main] = uia(Control("TabItem", "PO000001", **patterns))
+@pytest.mark.parametrize("values, front", [
+    ({"SelectionItemIsSelected": True}, True), ({"LegacyIAccessibleState": 2 | 4}, True),
+    ({"LegacyIAccessibleState": 4}, False), ({}, False)])
+def test_tab_in_front(uia, values, front):
+    [main] = uia(Control("TabItem", "PO000001", **values))
     assert main.children[0].checked is front
 
 
@@ -90,7 +106,7 @@ def test_combo_shows_entries_only_while_open(uia):
         entries = [Control("ListItem", "Austria"), Control("ListItem", "Germany", off=True)]
         return Control("ComboBox", "", (0, 0, 100, 20), Control("Edit", "inner"),
                        Control("List", "", (0, 20, 100, 90), *entries),
-                       Value=NS(Value="Credit transfer "), ExpandCollapse=NS(ExpandCollapseState=state))
+                       ValueValue="Credit transfer ", ExpandCollapseExpandCollapseState=state)
 
     [closed] = uia(combo(0))
     assert roles(closed) == [(n.COMBO, "")] and closed.children[0].value == "Credit transfer"
