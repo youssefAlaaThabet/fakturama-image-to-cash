@@ -69,7 +69,7 @@ Run against real Fakturama 2.2.1. Windows runs used a GitHub Actions desktop wit
 | [Unpaid order](samples/order_WEB-2026-0802-B04.png), other image layout | Not run | Passed after a fix during the run |
 | Same order again is refused | Passed | Passed |
 
-The sample order takes about 13 minutes on Windows and 6½ on Linux.
+The sample order takes 9 to 13 minutes on Windows and about 6½ on Linux.
 
 ## Differences from the brief
 
